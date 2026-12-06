@@ -5,6 +5,32 @@
 #include <Adafruit_SSD1306.h>
 #include "esp_wifi.h"
 #include "secrets.h"
+#include <ESP_I2S.h>
+I2SClass i2s;
+
+void beep(int freq, int ms) {
+  i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT);
+  const int rate = 16000;
+  int n = rate * ms / 1000;
+  static int16_t buf[256];
+  int done = 0;
+  while (done < n) {
+    int chunk = min(256, n - done);
+    for (int i = 0; i < chunk; i++)
+      buf[i] = (int16_t)(6000 * sinf(2 * PI * freq * (done + i) / rate));
+    i2s.write((uint8_t*)buf, chunk * 2);
+    done += chunk;
+  }
+  static int16_t zeros[256] = {0};
+  for (int i = 0; i < 8; i++) i2s.write((uint8_t*)zeros, sizeof(zeros));  // silence
+  i2s.end();   // stop the clock so the amp goes quiet
+}
+
+void alarmSound() {
+  beep(1200, 120);
+  delay(60);
+  beep(1600, 160);
+}
 const uint8_t dnsQ[] = {0x12,0x34,0x01,0x00,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,
                         7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
 const char* SSID = WIFI_SSID;
@@ -105,6 +131,7 @@ void setup() {
   Serial.begin(115200);
   Wire.begin(21, 22);
   display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  
   display.setTextColor(SSD1306_WHITE);
   display.clearDisplay(); display.setCursor(0, 0);
   display.println("Connecting WiFi..."); display.display();
@@ -171,11 +198,14 @@ void loop() {
   if (valid && !haveBase) { base = rm; haveBase = true; }
   float dev = valid ? fabsf(rm - base) : 0;
 
-  hist[hi] = (valid && (dev > 1.0f || rsd > 1.8f)) ? 1 : 0;
+  hist[hi] = (valid && rsd > 1.8f) ? 1 : 0;
   hi = (hi + 1) % 5;
   int sum = 0;
   for (int i = 0; i < 5; i++) sum += hist[i];
   bool motion = sum >= 2;
+  static bool wasMotion = false;
+  //if (motion && !wasMotion) alarmSound();   // beep once when motion starts
+  wasMotion = motion;
 
   if (valid && !motion) base += 0.02f * (rm - base);   // slowly follow drift
 
